@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pathfinding Visualizer</title>
+<meta name="claude:search" content="A pathfinding simulator for BFS, Dijkstra and A* on a grid. Draw walls and mud, generate mazes, watch the search animate and compare results.">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,400&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f1ea;--card:#fbfaf6;--ink:#14304a;--line:#d5d0c2;--wall:#14304a;--seen:#b9cfb9;--path:#e0a526;--mud:#b08a63;--go:#3f6b4a;--end:#c43d24;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101b25;--card:#182634;--ink:#ece7da;--line:#344658;--wall:#cfc8b6;--seen:#3d5c4b}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101b25;--card:#182634;--ink:#ece7da;--line:#344658;--wall:#cfc8b6;--seen:#3d5c4b}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Source Sans 3',system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:16px}
+h1,h2{font-family:Fraunces,Georgia,serif;font-weight:600}h1{font-size:clamp(30px,7vw,46px);line-height:1.1;margin:8px 0}h2{font-size:21px;margin:32px 0 10px;padding-top:16px;border-top:2px dashed var(--line)}p{margin:0 0 12px}
+header svg{display:block;width:100%;height:36px;margin-bottom:12px}header p{font:italic 17px Fraunces,Georgia,serif}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+button,select{font:inherit;color:var(--ink);background:var(--card);border:1.5px solid var(--ink);border-radius:3px;padding:7px 12px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#run{background:#c43d24;color:#fff;border-color:#c43d24;font-weight:600;box-shadow:3px 3px 0 var(--ink)}
+:focus-visible{outline:3px solid var(--path)}
+canvas{width:100%;display:block;touch-action:none;background:var(--card);border:2px solid var(--ink);outline:1px solid var(--ink);outline-offset:4px;margin:6px 0 12px}
+#msg{margin:10px 0;font-weight:600;min-height:21px}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;background:var(--card)}
+td,th{padding:8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Pathfinding Visualizer</h1>
+<p>Four ways to find a route, mapped square by square.</p>
+<svg viewBox="0 0 600 36" preserveAspectRatio="none" aria-hidden="true"><path d="M8 26C90 0 150 36 250 18S420 4 470 24 560 22 590 10" fill="none" stroke="#c43d24" stroke-width="3" stroke-dasharray="2 8" stroke-linecap="round"/><path d="M4 22l8 8m0-8l-8 8" stroke="#3f6b4a" stroke-width="3"/></svg></header>
+<p>Drag on the grid to draw. Drag the green circle (start) or red X (goal) to move it. After a run, slide the bar under the map to replay each step.</p>
+<div class="row">
+<select id="algo" aria-label="Algorithm"><option value="bfs">BFS</option><option value="dij">Dijkstra</option><option value="astar" selected>A*</option><option value="greedy">Greedy Best-First</option></select>
+<select id="speed" aria-label="Speed"><option value="1">Slow</option><option value="4" selected>Normal</option><option value="15">Fast</option></select>
+<button id="run">Run search</button><button id="cmp">Compare all</button>
+</div>
+<div class="row">
+<button id="bw" aria-pressed="true">Draw walls</button><button id="bm" aria-pressed="false">Draw mud (cost 5)</button>
+<button id="maze">Make maze</button><button id="clear">Clear grid</button>
+</div>
+<canvas id="c"></canvas>
+<input type="range" id="scrub" min="1" aria-label="Replay the search step by step" style="width:100%;accent-color:#c43d24" hidden>
+<div id="msg" role="status">Choose an algorithm and press Run search.</div>
+<div class="wrap"><table><thead><tr><th>Algorithm</th><th>Cells visited</th><th>Path steps</th><th>Path cost</th><th>Time (ms)</th></tr></thead><tbody id="res"></tbody></table></div>
+<p id="verdict" role="status" style="margin-top:10px;font-weight:600"></p>
+<h2>Performance graph</h2>
+<p>Averages over 20 random solvable square grids per size (about 20% walls, plus mud).</p>
+<div class="row"><button id="bench">Run performance test</button></div>
+<div id="charts" aria-live="polite"></div>
+<h2>Complexity (V cells, E connections)</h2>
+<div class="wrap"><table>
+<tr><th>Algorithm</th><th>Time</th><th>Space</th><th>Cheapest path?</th></tr>
+<tr><td>BFS (queue)</td><td>O(V + E)</td><td>O(V)</td><td>Only without mud</td></tr>
+<tr><td>Dijkstra (min-heap)</td><td>O((V + E) log V)</td><td>O(V + E)</td><td>Yes</td></tr>
+<tr><td>A* (heap + Manhattan)</td><td>O((V + E) log V)</td><td>O(V + E)</td><td>Yes</td></tr>
+<tr><td>Greedy Best-First</td><td>O((V + E) log V)</td><td>O(V)</td><td>No guarantee</td></tr>
+</table></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d');
+const small=innerWidth<600,S=24;
+let W=small?17:35,H=small?23:19,N=W*H;
+cv.width=W*S;cv.height=H*S;
+let grid=Array(N).fill(0),start=W+1,end=N-W-2,seen=new Set,path=[],mode=1,drag=null,anim=0,shown=false;
+const names={bfs:'BFS',dij:'Dijkstra',astar:'A*',greedy:'Greedy'};
+let plen=Infinity,last=null;
+function draw(){
+  const css=getComputedStyle(document.documentElement),col=n=>css.getPropertyValue('--'+n);
+  const dot=(a,b,r,c)=>{x.fillStyle=c;x.beginPath();x.arc(a,b,r,0,7);x.fill()};
+  const line=(pts,c,w)=>{x.strokeStyle=c;x.lineWidth=w;x.beginPath();pts.forEach(([a,b],k)=>k?x.lineTo(a,b):x.moveTo(a,b));x.stroke()};
+  const mid=i=>[i%W*S+S/2,(i/W|0)*S+S/2];
+  x.lineCap=x.lineJoin='round';
+  for(let i=0;i<N;i++){
+    const a=i%W*S,b=(i/W|0)*S,[m,n]=mid(i);
+    x.fillStyle=col('card');x.fillRect(a,b,S,S);
+    x.strokeStyle=col('line');x.lineWidth=.7;x.strokeRect(a,b,S,S);
+    if(grid[i]==1){
+      x.fillStyle=col('wall');x.fillRect(a+1,b+1,S-2,S-2);
+      x.globalAlpha=.3;line([[a+4,b+S-6],[a+S-6,b+4]],col('card'),1.5);line([[a+10,b+S-4],[a+S-4,b+10]],col('card'),1.5);x.globalAlpha=1;
+      continue;
+    }
+    if(seen.has(i))dot(m,n,S*.46,col('seen'));
+    if(grid[i]==2){line([[a+4,n-3],[a+9,n-7],[a+14,n-3],[a+19,n-7]],col('mud'),2);line([[a+5,n+7],[a+10,n+3],[a+15,n+7],[a+20,n+3]],col('mud'),2)}
+  }
+  const way=path.slice(0,plen).map(mid);
+  if(way.length>1){x.setLineDash([7,7]);line(way,col('end'),4);x.setLineDash([])}
+  const[s,t]=mid(start),[u,v]=mid(end);
+  dot(s,t,S*.42,col('go'));dot(s,t,S*.14,col('card'));
+  line([[u-8,v-8],[u+8,v+8]],col('end'),5);line([[u+8,v-8],[u-8,v+8]],col('end'),5);
+}
+function near(i){
+  const a=i%W,r=[];
+  if(i>=W)r.push(i-W);if(a<W-1)r.push(i+1);if(i<N-W)r.push(i+W);if(a>0)r.push(i-1);
+  return r.filter(n=>grid[n]!=1);
+}
+const cost=i=>grid[i]==2?5:1;
+const h=i=>Math.abs(i%W-end%W)+Math.abs((i/W|0)-(end/W|0));
+function push(q,v){let i=q.push(v)-1;while(i){const p=i-1>>1;if(q[p][0]<=v[0])break;q[i]=q[p];i=p}q[i]=v}
+function pop(q){const top=q[0],v=q.pop();if(q.length){let i=0;for(;;){let c=2*i+1;if(c>=q.length)break;if(c+1<q.length&&q[c+1][0]<q[c][0])c++;if(q[c][0]>=v[0])break;q[i]=q[c];i=c}q[i]=v}return top}
+function search(type){
+  const prev=Array(N).fill(-1),dist=Array(N).fill(Infinity),done=new Uint8Array(N),order=[];
+  dist[start]=0;
+  if(type=='bfs'){
+    const q=[start];
+    for(let k=0;k<q.length;k++){
+      const u=q[k];order.push(u);if(u==end)break;
+      for(const n of near(u))if(dist[n]==Infinity){dist[n]=dist[u]+1;prev[n]=u;q.push(n)}
+    }
+  }else{
+    const q=[[0,start]];
+    while(q.length){
+      const u=pop(q)[1];if(done[u])continue;
+      done[u]=1;order.push(u);if(u==end)break;
+      for(const n of near(u)){
+        const d=dist[u]+cost(n);
+        if(type=='greedy'?dist[n]==Infinity:d<dist[n]){dist[n]=d;prev[n]=u;push(q,[type=='greedy'?h(n):type=='astar'?d+h(n)+h(n)*1e-4:d,n])}
+      }
+    }
+  }
+  const way=[];
+  if(dist[end]<Infinity)for(let u=end;u!=-1;u=prev[u])way.unshift(u);
+  return{order,way};
+}
+function row(type,r){
+  let t=performance.now();for(let i=0;i<200;i++)search(type);t=(performance.now()-t)/200;
+  const c=r.way.slice(1).reduce((s,i)=>s+cost(i),0),ok=r.way.length;
+  $('res').insertAdjacentHTML('beforeend',`<tr><td>${names[type]}</td><td>${r.order.length}</td><td>${ok?ok-1:'no path'}</td><td>${ok?c:'no path'}</td><td>${t.toFixed(3)}</td></tr>`);
+}
+function reset(){anim++;seen=new Set;path=[];plen=Infinity;last=null;$('scrub').hidden=true;shown=false;$('res').innerHTML='';$('verdict').textContent='';$('msg').textContent='';draw()}
+function run(){
+  reset();
+  const type=$('algo').value,r=search(type),id=anim;let k=0;
+  $('msg').textContent='Searching…';
+  (function step(){
+    if(id!=anim)return;
+    for(let s=+$('speed').value;s&&k<r.order.length;s--)seen.add(r.order[k++]);
+    if(k<r.order.length){draw();requestAnimationFrame(step);return}
+    path=r.way;shown=true;row(type,r);
+    last=r;const sl=$('scrub');sl.max=sl.value=r.order.length;sl.hidden=false;
+    plen=1;(function trace(){if(id!=anim)return;draw();if(plen++<path.length)requestAnimationFrame(trace)})();
+    $('msg').textContent=r.way.length?names[type]+' found a path.':'No path. Remove some walls and run again.';
+  })();
+}
+$('scrub').oninput=()=>{
+  if(!last)return;
+  anim++;plen=Infinity;
+  const k=+$('scrub').value,u=last.order[k-1];
+  seen=new Set(last.order.slice(0,k));path=k==last.order.length?last.way:[];draw();
+  $('msg').textContent=`Step ${k} of ${last.order.length}: explored row ${(u/W|0)+1}, column ${u%W+1}. Estimated distance to goal: ${h(u)}.`;
+};
+$('run').onclick=run;
+$('cmp').onclick=()=>{
+  reset();
+  for(const t in names)row(t,search(t));
+  const r=search($('algo').value);seen=new Set(r.order);path=r.way;shown=true;draw();
+  $('msg').textContent='Compared all four on the same grid.';
+  const all=Object.keys(names).map(t=>{const q=search(t);return{name:names[t],seen:q.order.length,cost:q.way.slice(1).reduce((a,i)=>a+cost(i),0),ok:q.way.length>0}});
+  if(!all[0].ok){$('verdict').textContent='No winner: there is no path on this map.';return}
+  const low=Math.min(...all.map(a=>a.cost)),good=all.filter(a=>a.cost==low),few=Math.min(...good.map(a=>a.seen)),best=good.filter(a=>a.seen==few).map(a=>a.name);
+  $('verdict').textContent=`Best on this map: ${best.join(' and ')}, with the lowest path cost (${low}) and the fewest cells visited (${few}) among the algorithms that reached that cost.`;
+};
+function setMode(m){mode=m;$('bw').setAttribute('aria-pressed',m==1);$('bm').setAttribute('aria-pressed',m==2)}
+$('bw').onclick=()=>setMode(1);$('bm').onclick=()=>setMode(2);
+$('clear').onclick=()=>{grid.fill(0);reset()};
+$('maze').onclick=()=>{
+  grid.fill(1);grid[W+1]=0;
+  const st=[W+1];
+  while(st.length){
+    const u=st[st.length-1],a=u%W,b=u/W|0;
+    const opts=[[2,0],[-2,0],[0,2],[0,-2]].map(([dx,dy])=>[a+dx,b+dy]).filter(([c,d])=>c>0&&d>0&&c<W-1&&d<H-1&&grid[d*W+c]==1);
+    if(!opts.length){st.pop();continue}
+    const[c,d]=opts[Math.random()*opts.length|0],n=d*W+c;
+    grid[n]=grid[(u+n)/2]=0;st.push(n);
+  }
+  for(let i=0;i<N;i++){const a=i%W,b=i/W|0;if(grid[i]==1&&a&&b&&a<W-1&&b<H-1&&Math.random()<.08)grid[i]=0}
+  start=W+1;end=N-W-2;reset();
+};
+let value=0;
+function cell(e){
+  const r=cv.getBoundingClientRect(),a=Math.floor((e.clientX-r.left)/r.width*W),b=Math.floor((e.clientY-r.top)/r.height*H);
+  return a>=0&&b>=0&&a<W&&b<H?b*W+a:-1;
+}
+function paint(i){
+  if(i<0)return;
+  if(drag=='s'||drag=='e'){
+    if(grid[i]==1||i==start||i==end)return;
+    const live=shown;
+    drag=='s'?start=i:end=i;
+    reset();
+    if(live){const r=search($('algo').value);seen=new Set(r.order);path=r.way;shown=true;row($('algo').value,r);draw()}
+  }else if(i!=start&&i!=end){grid[i]=value;reset()}
+}
+cv.onpointerdown=e=>{
+  const i=cell(e);if(i<0)return;
+  cv.setPointerCapture(e.pointerId);
+  drag=i==start?'s':i==end?'e':'p';
+  value=grid[i]==mode?0:mode;
+  paint(i);
+};
+cv.onpointermove=e=>{if(drag)paint(cell(e))};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;
+matchMedia('(prefers-color-scheme: dark)').onchange=draw;
+new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+const sizes=[11,21,31,41,51],colors={bfs:'#3b82f6',dij:'#8b5cf6',astar:'#0b8f6a',greedy:'#d9365e'};
+function chart(title,data){
+  const max=Math.max(...Object.values(data).flat())||1,px=i=>50+i*62,py=v=>150-v/max*125;
+  let s=`<h2>${title}</h2><svg viewBox="0 0 320 185" style="width:100%;max-width:640px;background:var(--card);border-radius:8px" fill="currentColor" font-size="9"><path d="M45 20V150H305" fill="none" stroke="currentColor"/><text x="5" y="14">${+max.toFixed(2)}</text><text x="35" y="153">0</text>`;
+  sizes.forEach((n,i)=>s+=`<text x="${px(i)-12}" y="163">${n}×${n}</text>`);
+  Object.keys(names).forEach((t,k)=>{
+    s+=`<polyline fill="none" stroke="${colors[t]}" stroke-width="2" points="${data[t].map((v,i)=>px(i)+','+py(v)).join(' ')}"/><rect x="${50+k*65}" y="173" width="8" height="8" fill="${colors[t]}"/><text x="${61+k*65}" y="180">${names[t]}</text>`;
+  });
+  return s+'</svg>';
+}
+function bench(){
+  const old=[grid,W,H,N,start,end],seenC={},time={},price={};
+  for(const t in names){seenC[t]=[];time[t]=[];price[t]=[]}
+  sizes.forEach((n,i)=>{
+    W=H=n;N=n*n;start=0;end=N-1;
+    for(const t in names)seenC[t][i]=time[t][i]=price[t][i]=0;
+    for(let k=0;k<20;k++){
+      do{grid=Array.from({length:N},()=>{const r=Math.random();return r<.2?1:r<.35?2:0});grid[start]=grid[end]=0}while(!search('bfs').way.length);
+      for(const t in names){
+        let r;const t0=performance.now();
+        for(let j=0;j<5;j++)r=search(t);
+        time[t][i]+=(performance.now()-t0)/100;
+        seenC[t][i]+=r.order.length/20;
+        price[t][i]+=r.way.slice(1).reduce((a,c)=>a+cost(c),0)/20;
+      }
+    }
+  });
+  [grid,W,H,N,start,end]=old;
+  $('charts').innerHTML=chart('Cells visited',seenC)+chart('Running time (ms)',time)+chart('Path cost (lower is better)',price);
+}
+$('bench').onclick=()=>{
+  $('charts').textContent='Testing…';
+  setTimeout(bench,50);
+};
+draw();
+</script>
+</body>
+</html>
